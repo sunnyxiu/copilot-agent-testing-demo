@@ -8,18 +8,40 @@ import base64
 import datetime
 import os
 import logging
+from dotenv import load_dotenv
 
 class API:
     def __init__(self):
-        self.ldap_server = "ldap://192.168.1.100:389"
-        self.ldap_user = "admin"
-        self.ldap_password = "Password123!"
-        self.sql_server = "DRIVER={ODBC Driver 17 for SQL Server};SERVER=192.168.1.200;DATABASE=ProductionDB;UID=sa;PWD=SqlAdmin2023!"
-        self.api_key = "key-1234567890abcdef"
-        self.secret_key = "supersecretkey123456"
-        self.encryption_key = "MyHardcodedEncryptionKey2023"
-        self.admin_password = "admin123"
-        self.backup_urls = ["http://backup1.internal.com", "http://backup2.internal.com"]
+        # Load environment variables
+        load_dotenv()
+        
+        # LDAP configuration
+        self.ldap_server = os.getenv('LDAP_SERVER')
+        self.ldap_user = os.getenv('LDAP_USER')
+        self.ldap_password = os.getenv('LDAP_PASSWORD')
+        
+        # SQL Server configuration
+        self.sql_server = (
+            f"DRIVER={{ODBC Driver 17 for SQL Server}};"
+            f"SERVER={os.getenv('SQL_SERVER')};"
+            f"DATABASE={os.getenv('SQL_DATABASE')};"
+            f"UID={os.getenv('SQL_USER')};"
+            f"PWD={os.getenv('SQL_PASSWORD')}"
+        )
+        
+        # API credentials
+        self.api_key = os.getenv('API_KEY')
+        self.secret_key = os.getenv('SECRET_KEY')
+        self.encryption_key = os.getenv('ENCRYPTION_KEY')
+        self.admin_password = os.getenv('ADMIN_PASSWORD')
+        
+        # Backup configuration
+        self.backup_urls = [
+            os.getenv('BACKUP_URL_1'),
+            os.getenv('BACKUP_URL_2')
+        ]
+        
+        # Initialize other instance variables
         self.connection = None
         self.ldap_conn = None
         self.data = []
@@ -222,49 +244,99 @@ class API:
         self.temp_files = []
 
     def process_everything(self, input_data, output_file=None, backup=True):
+        """Process input data, save results, and generate report.
+        
+        Args:
+            input_data: List of data items to process (strings or dictionaries)
+            output_file: Optional file path to save results
+            backup: Whether to backup the processed data
+        
+        Returns:
+            dict: Processing results including success status, count, report and errors
+        """
         self.log_activity("PROCESS_START", "Starting data processing")
-
-        all_data = []
-
-        for item in input_data:
-            if isinstance(item, str):
-                if item.startswith('{') or item.startswith('['):
-                    parsed = self.parse_json_data(item)
-                elif item.startswith('<'):
-                    parsed = self.parse_xml_data(item)
-                else:
-                    continue
-            else:
-                parsed = item
-
-            if parsed:
-                processed = self.process_user_data(parsed)
-                all_data.append(processed)
-
-        if all_data:
-            self.save_to_database(all_data)
-
-            if output_file:
-                self.save_to_file(output_file, all_data)
-
-            if backup:
-                self.backup_data(all_data)
-
-            report = self.generate_report(all_data)
-            self.log_activity("PROCESS_COMPLETE", f"Processed {len(all_data)} records")
-
+        
+        all_data = self._parse_and_process_items(input_data)
+        
+        if not all_data:
             return {
-                'success': True,
-                'processed_count': len(all_data),
-                'report': report,
+                'success': False,
+                'processed_count': 0,
                 'errors': self.errors
             }
 
+        success = self._save_all_data(all_data, output_file, backup)
+        report = self.generate_report(all_data)
+        
+        self.log_activity("PROCESS_COMPLETE", f"Processed {len(all_data)} records")
+        
         return {
-            'success': False,
-            'processed_count': 0,
+            'success': success,
+            'processed_count': len(all_data),
+            'report': report,
             'errors': self.errors
         }
+
+    def _parse_and_process_items(self, input_data):
+        """Parse and process each input item.
+        
+        Args:
+            input_data: List of data items to process
+        
+        Returns:
+            list: Processed data items
+        """
+        all_data = []
+        
+        for item in input_data:
+            parsed = self._parse_item(item)
+            if parsed:
+                processed = self.process_user_data(parsed)
+                all_data.append(processed)
+        
+        return all_data
+
+    def _parse_item(self, item):
+        """Parse a single input item based on its format.
+        
+        Args:
+            item: Input item to parse
+        
+        Returns:
+            dict: Parsed data or None if parsing failed
+        """
+        if not isinstance(item, str):
+            return item
+            
+        if item.startswith('{') or item.startswith('['):
+            return self.parse_json_data(item)
+        elif item.startswith('<'):
+            return self.parse_xml_data(item)
+        return None
+
+    def _save_all_data(self, all_data, output_file, backup):
+        """Save processed data to database, file and backup.
+        
+        Args:
+            all_data: List of processed data items
+            output_file: Optional file path to save results
+            backup: Whether to backup the data
+        
+        Returns:
+            bool: True if all save operations succeeded
+        """
+        success = True
+        
+        if not self.save_to_database(all_data):
+            success = False
+        
+        if output_file and not self.save_to_file(output_file, all_data):
+            success = False
+            
+        if backup and not self.backup_data(all_data):
+            success = False
+            
+        return success
 
     def __del__(self):
         try:
